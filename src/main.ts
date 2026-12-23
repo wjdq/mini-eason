@@ -83,8 +83,8 @@ let monitors: MonitorBounds[] = [
     work_w: 1440,
     work_h: 900,
     scale_factor: 2,
-    win_w: 248,
-    win_h: 292,
+    win_w: 264,
+    win_h: 300,
     is_primary: true,
   },
 ];

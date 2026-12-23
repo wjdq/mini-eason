@@ -12,8 +12,8 @@ use tauri::{
 };
 use telemetry::{SystemTelemetry, TelemetryCollector};
 
-const PET_LOGICAL_W: f64 = 248.0;
-const PET_LOGICAL_H: f64 = 292.0;
+const PET_LOGICAL_W: f64 = 264.0;
+const PET_LOGICAL_H: f64 = 300.0;
 
 /// Unified global desktop monitor bounds:
 /// - macOS: Cocoa global logical points (shared continuously across mixed-DPI displays)
@@ -326,8 +326,12 @@ pub fn toggle_multi_screen_clones_inner(app: &AppHandle) -> Result<bool, String>
 
     // Find which monitor currently holds `main`
     let main_pos = get_window_global_pos(&main_win).unwrap_or(PetPos { x: 0.0, y: 0.0 });
-    let main_cx = main_pos.x + PET_LOGICAL_W * 0.5;
-    let main_cy = main_pos.y + PET_LOGICAL_H * 0.5;
+    #[cfg(target_os = "macos")]
+    let main_scale = 1.0;
+    #[cfg(not(target_os = "macos"))]
+    let main_scale = main_win.scale_factor().unwrap_or(1.0);
+    let main_cx = main_pos.x + PET_LOGICAL_W * main_scale * 0.5;
+    let main_cy = main_pos.y + PET_LOGICAL_H * main_scale * 0.5;
     let main_mon_idx = monitors
         .iter()
         .find(|m| {
@@ -364,6 +368,13 @@ pub fn toggle_multi_screen_clones_inner(app: &AppHandle) -> Result<bool, String>
 
         if let Ok(clone_win) = builder.build() {
             let _ = clone_win.set_visible_on_all_workspaces(true);
+            #[cfg(target_os = "windows")]
+            {
+                let _ = clone_win.set_size(tauri::PhysicalSize::new(
+                    (PET_LOGICAL_W * mon.scale_factor).round() as u32,
+                    (PET_LOGICAL_H * mon.scale_factor).round() as u32,
+                ));
+            }
             let x = mon.work_x + mon.work_w - mon.win_w - 36.0;
             let y = mon.work_y + mon.work_h - mon.win_h - 10.0;
             let _ = set_window_global_pos(&clone_win, x.max(mon.work_x), y.max(mon.work_y));
@@ -468,6 +479,14 @@ pub fn run() {
             position_window_primary_bottom_right(&handle);
             if let Some(main_win) = handle.get_webview_window("main") {
                 let _ = main_win.set_visible_on_all_workspaces(true);
+                #[cfg(target_os = "windows")]
+                {
+                    let scale = main_win.scale_factor().unwrap_or(1.0);
+                    let _ = main_win.set_size(tauri::PhysicalSize::new(
+                        (PET_LOGICAL_W * scale).round() as u32,
+                        (PET_LOGICAL_H * scale).round() as u32,
+                    ));
+                }
             }
             tray::setup_tray(&handle)?;
             spawn_background_loop(handle);
@@ -478,6 +497,15 @@ pub fn run() {
             }
 
             Ok(())
+        })
+        .on_window_event(|_window, _event| {
+            #[cfg(target_os = "windows")]
+            if let tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } = _event {
+                let _ = _window.set_size(tauri::PhysicalSize::new(
+                    (PET_LOGICAL_W * scale_factor).round() as u32,
+                    (PET_LOGICAL_H * scale_factor).round() as u32,
+                ));
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_prefs,
