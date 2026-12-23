@@ -12,8 +12,8 @@ use tauri::{
 };
 use telemetry::{SystemTelemetry, TelemetryCollector};
 
-const PET_LOGICAL_W: f64 = 264.0;
-const PET_LOGICAL_H: f64 = 300.0;
+const PET_LOGICAL_W: f64 = 284.0;
+const PET_LOGICAL_H: f64 = 360.0;
 
 /// Unified global desktop monitor bounds:
 /// - macOS: Cocoa global logical points (shared continuously across mixed-DPI displays)
