@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import {
+  clampToDesktopUnion,
+  findMonitorForPos,
+  getWalkableNeighbors,
+  monitorFloorY,
+} from "./desktopGeometry";
 import { PetRenderer, type RenderState } from "./renderer";
 import { sound } from "./sound";
 import type {
@@ -143,9 +149,9 @@ let roamTargetX = 0;
 let roamTargetY = 0;
 let roamCurVx = 0;
 let roamCurVy = 0;
-let roamLastProgressTime = 0;
-let roamLastProgressX = 0;
-let roamLastProgressY = 0;
+let roamLegStartTime = 0;
+let roamLastDistTime = 0;
+let roamBestDist = Infinity;
 let nextRoamDecisionTime = performance.now() + 2200;
 let nextIdleBanterTime = performance.now() + (isClone ? 28000 + Math.random() * 22000 : 12000);
 let lastCrossScreenBubble = 0;
@@ -161,158 +167,10 @@ let lateNightHandled = false;
 let fridayHandled = false;
 
 // =========================================================================
-// Multi-Monitor Geometry Helpers (macOS & Windows Mixed-DPI + L-Shape Safe)
+// Multi-Monitor Desktop Movement Helpers (using pure desktopGeometry.ts)
 // =========================================================================
-function findMonitorForPos(x: number, y: number): MonitorBounds {
-  for (const m of monitors) {
-    const cx = x + m.win_w * 0.5;
-    const cy = y + m.win_h * 0.5;
-    if (cx >= m.work_x && cx <= m.work_x + m.work_w && cy >= m.work_y && cy <= m.work_y + m.work_h) {
-      return m;
-    }
-  }
-  let best = monitors[0];
-  let bestDist = Infinity;
-  for (const m of monitors) {
-    const mcx = m.work_x + m.work_w * 0.5;
-    const mcy = m.work_y + m.work_h * 0.5;
-    const d = Math.hypot(x + m.win_w * 0.5 - mcx, y + m.win_h * 0.5 - mcy);
-    if (d < bestDist) {
-      bestDist = d;
-      best = m;
-    }
-  }
-  return best;
-}
-
-function clampToMonitor(x: number, y: number, m: MonitorBounds): PetPos {
-  const minX = m.work_x;
-  const maxX = Math.max(m.work_x, m.work_x + m.work_w - m.win_w);
-  const minY = m.work_y;
-  const maxY = Math.max(m.work_y, m.work_y + m.work_h - m.win_h - 4);
-  return {
-    x: Math.max(minX, Math.min(maxX, x)),
-    y: Math.max(minY, Math.min(maxY, y)),
-  };
-}
-
-function overlap1D(a0: number, a1: number, b0: number, b1: number): number {
-  return Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
-}
-
-interface NeighborLink {
-  monitor: MonitorBounds;
-  side: "left" | "right" | "top" | "bottom";
-  overlapStart: number;
-  overlapEnd: number;
-}
-
-function getWalkableNeighbors(m: MonitorBounds): NeighborLink[] {
-  const seamTol = 140;
-  const links: NeighborLink[] = [];
-  const mRight = m.work_x + m.work_w;
-  const mBottom = m.work_y + m.work_h;
-
-  for (const o of monitors) {
-    if (o.index === m.index) continue;
-    const oRight = o.work_x + o.work_w;
-    const oBottom = o.work_y + o.work_h;
-
-    const yOverlap = overlap1D(m.work_y, mBottom, o.work_y, oBottom);
-    const xOverlap = overlap1D(m.work_x, mRight, o.work_x, oRight);
-
-    if (yOverlap >= 240) {
-      if (Math.abs(oRight - m.work_x) <= seamTol) {
-        links.push({
-          monitor: o,
-          side: "left",
-          overlapStart: Math.max(m.work_y, o.work_y),
-          overlapEnd: Math.min(mBottom, oBottom),
-        });
-      } else if (Math.abs(o.work_x - mRight) <= seamTol) {
-        links.push({
-          monitor: o,
-          side: "right",
-          overlapStart: Math.max(m.work_y, o.work_y),
-          overlapEnd: Math.min(mBottom, oBottom),
-        });
-      }
-    }
-
-    if (xOverlap >= 240) {
-      if (Math.abs(oBottom - m.work_y) <= seamTol) {
-        links.push({
-          monitor: o,
-          side: "top",
-          overlapStart: Math.max(m.work_x, o.work_x),
-          overlapEnd: Math.min(mRight, oRight),
-        });
-      } else if (Math.abs(o.work_y - mBottom) <= seamTol) {
-        links.push({
-          monitor: o,
-          side: "bottom",
-          overlapStart: Math.max(m.work_x, o.work_x),
-          overlapEnd: Math.min(mRight, oRight),
-        });
-      }
-    }
-  }
-  return links;
-}
-
-function clampToDesktopUnion(x: number, y: number): { pos: PetPos; monitor: MonitorBounds } {
-  const seamPad = 75;
-  for (const m of monitors) {
-    const cx = x + m.win_w * 0.5;
-    const cy = y + m.win_h * 0.5;
-    if (
-      cx >= m.work_x - seamPad &&
-      cx <= m.work_x + m.work_w + seamPad &&
-      cy >= m.work_y - seamPad &&
-      cy <= m.work_y + m.work_h + seamPad
-    ) {
-      const neighbors = getWalkableNeighbors(m);
-      const canCrossLeft = neighbors.some(
-        (n) => n.side === "left" && cy >= n.overlapStart - 20 && cy <= n.overlapEnd + 20
-      );
-      const canCrossRight = neighbors.some(
-        (n) => n.side === "right" && cy >= n.overlapStart - 20 && cy <= n.overlapEnd + 20
-      );
-      const canCrossTop = neighbors.some(
-        (n) => n.side === "top" && cx >= n.overlapStart - 20 && cx <= n.overlapEnd + 20
-      );
-      const canCrossBottom = neighbors.some(
-        (n) => n.side === "bottom" && cx >= n.overlapStart - 20 && cx <= n.overlapEnd + 20
-      );
-
-      const minX = canCrossLeft ? m.work_x - m.win_w * 0.65 : m.work_x;
-      const maxX = canCrossRight
-        ? m.work_x + m.work_w - m.win_w * 0.35
-        : Math.max(m.work_x, m.work_x + m.work_w - m.win_w);
-      const minY = canCrossTop ? m.work_y - m.win_h * 0.65 : m.work_y;
-      const maxY = canCrossBottom
-        ? m.work_y + m.work_h - m.win_h * 0.35
-        : Math.max(m.work_y, m.work_y + m.work_h - m.win_h - 4);
-
-      return {
-        pos: {
-          x: Math.max(minX, Math.min(maxX, x)),
-          y: Math.max(minY, Math.min(maxY, y)),
-        },
-        monitor: m,
-      };
-    }
-  }
-  const nearest = findMonitorForPos(x, y);
-  return { pos: clampToMonitor(x, y, nearest), monitor: nearest };
-}
-
-function monitorFloorY(m: MonitorBounds): number {
-  return Math.max(m.work_y, m.work_y + m.work_h - m.win_h - 4);
-}
-
 async function moveWindowAcrossDesktop(x: number, y: number, force = false) {
-  const { pos, monitor } = clampToDesktopUnion(x, y);
+  const { pos, monitor } = clampToDesktopUnion(x, y, monitors);
   winPos.x = pos.x;
   winPos.y = pos.y;
 
@@ -370,7 +228,7 @@ async function refreshMonitorsAndPos() {
   await refreshMonitorsOnly();
   try {
     winPos = await invoke<PetPos>("get_pet_position");
-    const m = findMonitorForPos(winPos.x, winPos.y);
+    const m = findMonitorForPos(winPos.x, winPos.y, monitors);
     currentMonitorIdx = m.index;
   } catch {
     // Fallback
@@ -526,7 +384,7 @@ async function cycleWalkMode() {
   roamCurVy = 0;
 
   if (next === "floor") {
-    const mon = findMonitorForPos(winPos.x, winPos.y);
+    const mon = findMonitorForPos(winPos.x, winPos.y, monitors);
     isGliding = true;
     glideUsesGravity = true;
     glideVx = 0;
@@ -882,7 +740,7 @@ stageEl.addEventListener("pointerup", async (e) => {
 
   isDragging = false;
   const releaseSpeed = Math.hypot(dragVelX, dragVelY);
-  const mon = findMonitorForPos(winPos.x, winPos.y);
+  const mon = findMonitorForPos(winPos.x, winPos.y, monitors);
 
   if (prefs.walk_mode === "floor") {
     if (winPos.y < monitorFloorY(mon) - 6 || releaseSpeed > 140) {
@@ -961,19 +819,20 @@ encoreCopyBtn.addEventListener("click", async () => {
 function setActiveWaypoint(pt: PetPos) {
   roamTargetX = pt.x;
   roamTargetY = pt.y;
-  roamLastProgressTime = performance.now();
-  roamLastProgressX = winPos.x;
-  roamLastProgressY = winPos.y;
+  const now = performance.now();
+  roamLegStartTime = now;
+  roamLastDistTime = now;
+  roamBestDist = Math.hypot(pt.x - winPos.x, pt.y - winPos.y);
 }
 
 function pickNextRoamDestination(forceStayCurrentMonitor = false) {
-  const curMon = findMonitorForPos(winPos.x, winPos.y);
+  const curMon = findMonitorForPos(winPos.x, winPos.y, monitors);
   const padX = Math.max(40, Math.min(120, curMon.work_w * 0.05));
   const padY = Math.max(24, Math.min(90, curMon.work_h * 0.05));
 
   roamWaypoints = [];
 
-  const neighbors = getWalkableNeighbors(curMon).filter((n) =>
+  const neighbors = getWalkableNeighbors(curMon, monitors).filter((n) =>
     prefs.walk_mode === "floor" ? n.side === "left" || n.side === "right" : true
   );
 
@@ -1081,7 +940,7 @@ function tick(now: number) {
   }
 
   if (isGliding) {
-    const mon = findMonitorForPos(winPos.x, winPos.y);
+    const mon = findMonitorForPos(winPos.x, winPos.y, monitors);
     if (glideUsesGravity) {
       glideVy += 1500 * dt;
       const nextX = winPos.x + glideVx * dt;
@@ -1119,7 +978,7 @@ function tick(now: number) {
       glideVy *= dragFactor;
       const nextX = winPos.x + glideVx * dt;
       const nextY = winPos.y + glideVy * dt;
-      const clamped = clampToDesktopUnion(nextX, nextY);
+      const clamped = clampToDesktopUnion(nextX, nextY, monitors);
       if (Math.abs(clamped.pos.x - nextX) > 2) glideVx = -glideVx * 0.5;
       if (Math.abs(clamped.pos.y - nextY) > 2) glideVy = -glideVy * 0.5;
 
@@ -1157,11 +1016,11 @@ function tick(now: number) {
       const dy = roamTargetY - winPos.y;
       const dist = Math.hypot(dx, dy);
 
-      if (Math.hypot(winPos.x - roamLastProgressX, winPos.y - roamLastProgressY) > 20) {
-        roamLastProgressTime = now;
-        roamLastProgressX = winPos.x;
-        roamLastProgressY = winPos.y;
-      } else if (now - roamLastProgressTime > 1200) {
+      // Progress-toward-target stuck guard + hard leg timeout (catches ANY edge-sliding!)
+      if (dist < roamBestDist - 24) {
+        roamBestDist = dist;
+        roamLastDistTime = now;
+      } else if (now - roamLastDistTime > 1400 || now - roamLegStartTime > 12000) {
         roamWaypoints = [];
         pickNextRoamDestination(true);
       }
@@ -1178,7 +1037,7 @@ function tick(now: number) {
           }
         }
       } else {
-        const curMon = findMonitorForPos(winPos.x, winPos.y);
+        const curMon = findMonitorForPos(winPos.x, winPos.y, monitors);
         const screenScale = Math.max(1.0, Math.min(2.2, curMon.work_w / 1500));
         const maxSpeed = 82 * screenScale;
         const desiredSpeed = Math.min(maxSpeed, Math.max(24, dist * 1.45));
@@ -1202,7 +1061,7 @@ function tick(now: number) {
     }
 
     const actualSpeed = Math.hypot(roamCurVx, roamCurVy);
-    const curMonForAnim = findMonitorForPos(winPos.x, winPos.y);
+    const curMonForAnim = findMonitorForPos(winPos.x, winPos.y, monitors);
     const refSpeed = 68 * Math.max(1.0, Math.min(2.2, curMonForAnim.work_w / 1500));
     const targetIntensity = Math.min(1, actualSpeed / refSpeed);
     renderState.walkIntensity += (targetIntensity - renderState.walkIntensity) * (1 - Math.pow(0.002, dt));
