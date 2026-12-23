@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>迷你吹神 Mini Eason</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- 顶部动态气泡（歌词/吹水/系统吐槽） -->
+      <div id="bubble" class="bubble hidden" role="status" aria-live="polite">
+        <div class="bubble-top">
+          <div id="bubble-tag" class="bubble-tag hidden"></div>
+          <button id="bubble-copy" class="bubble-copy hidden" title="复制这句歌词">📋</button>
+        </div>
+        <div id="bubble-text" class="bubble-text"></div>
+        <div id="bubble-sub" class="bubble-sub hidden"></div>
+      </div>
+
+      <!-- 番茄钟小徽章（开启时常驻显示） -->
+      <div id="pomodoro-badge" class="pomodoro-badge hidden" title="点击停止番茄钟">
+        <span class="pomo-dot"></span>
+        <span id="pomodoro-time">25:00</span>
+      </div>
+
+      <!-- FEAR & DREAMS 安可盲盒票根弹窗 -->
+      <div id="encore-card" class="encore-card hidden">
+        <div class="ticket-header">
+          <span class="ticket-tour">FEAR AND DREAMS · ENCORE</span>
+          <button id="encore-close" class="icon-close" title="收起">×</button>
+        </div>
+        <div class="ticket-year-row">
+          <span class="ticket-year-label">YEAR</span>
+          <span id="encore-year" class="ticket-year">2006</span>
+          <span id="encore-lang" class="ticket-pill">粤</span>
+        </div>
+        <div id="encore-title" class="ticket-title">富士山下</div>
+        <div id="encore-meta" class="ticket-meta">《What's Going On...?》 · 词：林夕</div>
+        <div id="encore-twin" class="ticket-twin hidden"></div>
+        <div id="encore-quote" class="ticket-quote">“谁都只得那双手，靠拥抱亦难任你拥有”</div>
+        <div id="encore-trivia" class="ticket-trivia"></div>
+        <div class="ticket-actions">
+          <button id="encore-reroll" class="btn-ticket primary">🎰 再抽一首</button>
+          <button id="encore-copy" class="btn-ticket">📋 复制签文</button>
+        </div>
+      </div>
+
+      <!-- 纯净宠物舞台（所有设置收归顶部状态栏托盘菜单） -->
+      <div id="pet-stage" class="pet-stage" title="点我聊天 · 狂点5下DUO浮夸暴走 · 蹭头发顺毛 · 拖动放任意屏幕 · 右键抽安可 · 更多设置在状态栏托盘">
+        <canvas id="pet-canvas" width="160" height="150"></canvas>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

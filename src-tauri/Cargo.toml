@@ -1,0 +1,31 @@
+[package]
+name = "mini-eason"
+version = "0.1.0"
+description = "迷你吹神 Mini Eason — 跨平台陈奕迅沙雕桌面宠物 (macOS & Windows)"
+authors = ["Mini Eason Fan Club"]
+edition = "2021"
+
+[lib]
+name = "mini_eason_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = "0.33"
+rand = "0.8"
+chrono = { version = "0.4", features = ["clock"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_Power"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
